@@ -1,0 +1,12 @@
+import test from 'node:test'; import assert from 'node:assert/strict';
+import {empty,ops,rollover,validate} from './core.js';
+const make=()=>{ const s=empty(); rollover(s,'2026-01-10'); ops.saveItem(s,{name:'Pliers',unit:'piece',opening:10},'2026-01-10'); return s; };
+const sale=(s,qty,date,today=date)=>ops.record(s,{type:'sales',item_id:1,qty,date},today);
+test('no negative stock',()=>{ const s=make(); assert.throws(()=>sale(s,12,'2026-01-11'),/neg/); assert.equal(s.items[0].quantity,10); assert.equal(s.sales.length,0); assert.throws(()=>ops.adjust(s,{item_id:1,delta:-11,reason:'x'},'2026-01-11'),/neg/); });
+test('open month edits; locked month needs adjustment',()=>{ const s=make(); sale(s,3,'2026-01-11'); const id=s.sales[0].id;
+  ops.amend(s,{type:'sales',id,qty:4},'2026-01-12'); assert.equal(s.items[0].quantity,6);
+  rollover(s,'2026-02-05'); assert.throws(()=>ops.amend(s,{type:'sales',id,qty:null},'2026-02-05'),/locked/);
+  assert.throws(()=>sale(s,1,'2026-01-31','2026-02-05'),/locked/);
+  ops.adjust(s,{item_id:1,delta:1,reason:'miscount',target_month:'2026-01'},'2026-02-05'); assert.equal(s.items[0].quantity,7); });
+test('empty months roll over once',()=>{ const s=make(); assert.deepEqual(rollover(s,'2026-04-05'),['2026-01','2026-02','2026-03']); assert.equal(s.backup_logs['2026-02'].tx_count,0); assert.deepEqual(rollover(s,'2026-04-05'),[]); assert.deepEqual(rollover(s,'2025-01-01'),[]); });
+test('restore replaces, never merges',()=>{ const a=make(), b=Object.assign(make(),validate(JSON.parse(JSON.stringify(a)))); assert.equal(b.items.length,1); assert.equal(b.items[0].quantity,10); a.items[0].quantity=20; assert.throws(()=>validate(a),/file/); });

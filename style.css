@@ -1,0 +1,12 @@
+:root{color-scheme:light dark;--bg:#eef1f2;--card:#fff;--ink:#17242b;--steel:#1f5466;--tag:#f2b705}
+@media(prefers-color-scheme:dark){:root{--bg:#12191d;--card:#1d272d;--ink:#e8eef0;--steel:#7fc0d4}}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,"Geeza Pro",sans-serif;padding-bottom:110px}
+header{display:flex;justify-content:space-between;align-items:center;padding:calc(8px + env(safe-area-inset-top)) 16px 8px;border-bottom:4px solid var(--tag)}
+main,#banner{padding:8px 16px}
+input,select,button{font:inherit;min-height:44px;border:1px solid #8a9aa2;border-radius:6px;background:var(--card);color:var(--ink);padding:4px 12px;box-sizing:border-box}
+label{display:block;margin:10px 0}label input,label select{width:100%;display:block}
+.row{display:flex;gap:8px;align-items:center;justify-content:space-between;background:var(--card);padding:8px 12px;border-bottom:1px solid var(--bg)}
+.tag{background:var(--tag);color:#17242b;border-radius:4px;padding:0 8px;white-space:nowrap}
+nav{position:fixed;bottom:0;inset-inline:0;display:grid;grid-template-columns:repeat(3,1fr);background:var(--card);padding-bottom:env(safe-area-inset-bottom)}
+nav button{border:0;border-radius:0;font-size:14px}nav .on{color:var(--steel);font-weight:700;border-top:3px solid var(--steel)}
+#msg{position:fixed;bottom:110px;inset-inline:16px;text-align:center}#msg:not(:empty){background:var(--ink);color:var(--bg);border-radius:6px;padding:8px}
