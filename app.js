@@ -9,7 +9,7 @@ const digits=v=>v.replace(/[٠-٩۰-۹]/g,c=>c.charCodeAt(0)&15).replace(/[٫,]/
 const say=m=>{ $('#msg').textContent=m; setTimeout(()=>$('#msg').textContent='',3000); };
 
 // Prices (IQD per unit)
-const P={buy:['Buy price per unit (IQD)','نرخێ کڕینێ (IQD)'],price:['Sell price per unit (IQD)','نرخێ فرۆتنێ (IQD)'],uprice:['Price per unit (empty = saved price)','نرخێ ئێک دانە'],total:['Total cost','کۆما کڕینێ'],value:['Stock value at buy price','بهایێ کۆگەهێ'],sales:['Sales money','پارێ فرۆتنێ'],bought:['Restock spending','پارێ کڕینێ'],profit:['Profit','قازانج'],missing:['Entries without a price are not fully counted.','تۆمارێن بێ نرخ ب تەمامی ناهێنە هژمارتن.'],badprice:['Enter a valid price.','نرخەکێ دروست بنڤیسە.']};
+const P={log:['In and sales','هاتی و فرۆتی'],item:['Item','کەلوپەل'],kind:['Type','جۆر'],amt:['Total','کۆم'],buy:['Buy price per unit (IQD)','نرخێ کڕینێ (IQD)'],price:['Sell price per unit (IQD)','نرخێ فرۆتنێ (IQD)'],uprice:['Price per unit (empty = saved price)','نرخێ ئێک دانە'],total:['Total cost','کۆما کڕینێ'],value:['Stock value at buy price','بهایێ کۆگەهێ'],sales:['Sales money','پارێ فرۆتنێ'],bought:['Restock spending','پارێ کڕینێ'],profit:['Profit','قازانج'],missing:['Entries without a price are not fully counted.','تۆمارێن بێ نرخ ب تەمامی ناهێنە هژمارتن.'],badprice:['Enter a valid price.','نرخەکێ دروست بنڤیسە.']};
 const L=k=>P[k][lang==='ku'?1:0];
 const fmt=v=>v==null?'—':Number(v).toLocaleString('en-US')+' IQD';
 const amount=v=>{ if(v==null||v==='') return null; const n=Number(v.replace(/[٠-٩۰-۹]/g,c=>c.charCodeAt(0)&15).replace(/[,٬\s]/g,'').replace('٫','.')); if(!(n>=0&&n<1e12)) throw Error('badprice'); return round(n); };
@@ -45,7 +45,16 @@ const line=r=>{ const i=S.items.find(x=>x.id===r.item_id), open=r.type!=='adjust
   return `<div class="row"><span>${h(i.name)}<br><small>${r.date}, ${T(r.type==='sales'?'sold':r.type==='stock_in'?'in':'adj')} ${h(r.reason||r.note||'')}</small></span><span class="tag">${r.qty} ${i.unit}</span>${r.type==='adjustments'?'':`<small>× ${fmt(r.type==='sales'?r.unit_price:r.unit_cost)}</small>`}${open?`<span><button data-edit="${r.type}:${r.id}">${T('edit')}</button> <button data-void="${r.type}:${r.id}">${T('void')}</button></span>`:''}</div>`; };
 const total=(id,type,p)=>round(rows(S,p).filter(r=>r.item_id===id&&r.type===type).reduce((a,r)=>a+r.qty,0));
 
+function logTable(m){
+  const list=rows(S,m).filter(r=>r.type!=='adjustments').sort((a,b)=>b.date.localeCompare(a.date)||b.id-a.id);
+  const price=r=>r.type==='sales'?r.unit_price:r.unit_cost;
+  const body=list.map(r=>{ const i=S.items.find(x=>x.id===r.item_id), sold=r.type==='sales', c=sold?'#2e9e5b':'#2f7fd6', open=S.monthly_locks[r.date.slice(0,7)]?.status!=='LOCKED';
+    return `<tr style="background:${c}22"><td>${r.date}</td><td>${h(i.name)}</td><td><b style="background:${c};color:#fff;border-radius:4px;padding:2px 8px">${T(sold?'sold':'in')}</b></td><td>${r.qty} ${i.unit}</td><td>${fmt(price(r))}</td><td>${fmt(price(r)==null?null:round(r.qty*price(r)))}</td><td>${open?`<button data-edit="${r.type}:${r.id}">${T('edit')}</button> <button data-void="${r.type}:${r.id}">${T('void')}</button>`:''}</td></tr>`; }).join('');
+  const totals=['stock_in','sales'].map(k=>`${T(k==='sales'?'sold':'in')}: ${fmt(sum(list.filter(r=>r.type===k).map(r=>r.qty*(price(r)||0))))}`).join('<br>');
+  return `<p><b>${totals}</b></p><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;white-space:nowrap;text-align:start" border="1" cellpadding="6"><tr>${[T('date'),L('item'),L('kind'),T('qty'),L('price'),L('amt'),''].map(x=>`<th>${x}</th>`).join('')}</tr>${body}</table></div>`;
+}
 const views={
+  log:()=>`${field('date','logmonth',`type="month" value="${day().slice(0,7)}"`)}<div id="log">${logTable(day().slice(0,7))}</div>`,
   inv:()=>`<p><b>${L('value')}: ${fmt(sum(S.items.map(i=>i.quantity*(i.buy||0))))}</b></p>${field('search','find','type="search"')}${S.items.map(i=>`<div class="row" data-name="${h(i.name.toLowerCase())}"><span>${h(i.name)}<br><small>${L('buy')}: ${fmt(i.buy)}<br>${L('price')}: ${fmt(i.price)}</small></span><span class="tag">${i.quantity} ${i.unit}</span><button data-item="${i.id}">${T('edit')}</button></div>`).join('')}
     <form><h3>${T('add')}</h3><input type="hidden" name="id">${field('name','name','required')}<label>${T('unit')}<select name="unit">${['piece','pack','kg','m','L'].map(u=>`<option>${u}</option>`).join('')}</select></label>${field('opening','opening','inputmode="decimal"')}${priceField('buy','buy')}${priceField('price','price')}<p id="total"></p><button>${T('save')}</button></form>`,
   sale:()=>form(picker()+qty()+priceField('uprice','unit_price')+field('note','note')),
@@ -69,7 +78,8 @@ function render(){
   $('#title').textContent=T('title'); $('#lang').textContent=lang==='ku'?'English':'کوردی';
   const stale=Date.now()-Date.parse(S.lastExport||0)>7*864e5;
   $('#banner').innerHTML=(day()<S.lastSeen?`<p class="tag">${T('clock')}</p>`:'')+(notice||stale?`<p class="row"><span>${notice?T('banner')+' ':''}${T('last')}: ${S.lastExport.slice(0,10)||T('never')}, ${T('stored')}: ${S.items.length+rows(S,'').length}</span><button data-do="json">⤴</button></p>`:'');
-  $('nav').innerHTML=Object.keys(views).map(k=>`<button data-view="${k}" class="${k===view?'on':''}">${T(k)}</button>`).join('');
+  $('nav').innerHTML=Object.keys(views).map(k=>`<button data-view="${k}" class="${k===view?'on':''}">${k==='log'?L('log'):T(k)}</button>`).join('');
+  $('nav').style.gridTemplateColumns='repeat(4,1fr)';
   $('main').innerHTML=views[view]();
   if(view==='history') history();
 }
@@ -92,6 +102,7 @@ document.addEventListener('input',e=>{
     const f=e.target.form;
     try{ const b=amount(f.buy.value), n=amount(f.opening.value); $('#total').textContent=b!=null&&n!=null?`${L('total')}: ${fmt(round(b*n))}`:''; }catch{ $('#total').textContent=''; }
   }
+  if(name==='logmonth') $('#log').innerHTML=logTable(value);
   if(name==='month') $('[name=day]').value='';
   if(name==='month'||name==='day') history();
 });
