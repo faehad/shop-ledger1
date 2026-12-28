@@ -1,5 +1,6 @@
 import {empty,day,ops,rows,rollover,validate,csv,round} from './core.js';
-import {tx} from './db.js';
+import {tx,getKey} from './db.js';
+import * as sync from './sync.js';
 import {t,errText} from './i18n.js';
 let S=empty(), view='inv', lang='en', notice=false;
 try{ lang=localStorage.lang||'en'; }catch{}
@@ -9,7 +10,7 @@ const digits=v=>v.replace(/[٠-٩۰-۹]/g,c=>c.charCodeAt(0)&15).replace(/[٫,]/
 const say=m=>{ $('#msg').textContent=m; setTimeout(()=>$('#msg').textContent='',3000); };
 
 // Prices (IQD per unit)
-const P={log:['In and sales','هاتی و فرۆتی'],item:['Item','کەلوپەل'],kind:['Type','جۆر'],amt:['Total','کۆم'],buy:['Buy price per unit (IQD)','نرخێ کڕینێ (IQD)'],price:['Sell price per unit (IQD)','نرخێ فرۆتنێ (IQD)'],uprice:['Price per unit (empty = saved price)','نرخێ ئێک دانە'],total:['Total cost','کۆما کڕینێ'],value:['Stock value at buy price','بهایێ کۆگەهێ'],sales:['Sales money','پارێ فرۆتنێ'],bought:['Restock spending','پارێ کڕینێ'],profit:['Profit','قازانج'],missing:['Entries without a price are not fully counted.','تۆمارێن بێ نرخ ب تەمامی ناهێنە هژمارتن.'],badprice:['Enter a valid price.','نرخەکێ دروست بنڤیسە.']};
+const P={log:['In and sales','هاتی و فرۆتی'],item:['Item','کەلوپەل'],kind:['Type','جۆر'],amt:['Total','کۆم'],buy:['Buy price per unit (IQD)','نرخێ کڕینێ (IQD)'],price:['Sell price per unit (IQD)','نرخێ فرۆتنێ (IQD)'],uprice:['Price per unit (empty = saved price)','نرخێ ئێک دانە'],total:['Total cost','کۆما کڕینێ'],value:['Stock value at buy price','بهایێ کۆگەهێ'],sales:['Sales money','پارێ فرۆتنێ'],bought:['Restock spending','پارێ کڕینێ'],profit:['Profit','قازانج'],missing:['Entries without a price are not fully counted.','تۆمارێن بێ نرخ ب تەمامی ناهێنە هژمارتن.'],badprice:['Enter a valid price.','نرخەکێ دروست بنڤیسە.'],offline:['No connection. Nothing was saved.','ئینتەرنێت نینە. چو نەهاتە پاشەکەفتکرن.']};
 const L=k=>P[k][lang==='ku'?1:0];
 const fmt=v=>v==null?'—':Number(v).toLocaleString('en-US')+' IQD';
 const amount=v=>{ if(v==null||v==='') return null; const n=Number(v.replace(/[٠-٩۰-۹]/g,c=>c.charCodeAt(0)&15).replace(/[,٬\s]/g,'').replace('٫','.')); if(!(n>=0&&n<1e12)) throw Error('badprice'); return round(n); };
@@ -30,9 +31,24 @@ function savePrices(s,op,a){
 // Every change goes through here.
 async function commit(fn){
   try{
-    S=await tx((s=empty(),kv)=>{ const n=structuredClone(s); fn(n,kv,s); kv.put(n,'state'); return n; });
-    render(); return true;
+    const {next,puts}=await sync.change(fn);
+    await tx((_,kv)=>{ puts.forEach(([v,k])=>kv.put(v,k)); kv.put(next,'state'); });
+    S=next; render(); return true;
   }catch(e){ say(P[e.message]?L(e.message):errText(lang,e.message)); return false; }
+}
+// Redraw without losing what is half typed when the other phone saves something.
+function refresh(){
+  const fields=()=>[...document.querySelectorAll('main input:not([type=file]), main select')];
+  const kept=fields().map(f=>[f.name,f.value]), focus=document.activeElement?.name;
+  render();
+  const put=()=>fields().forEach(f=>{ const k=kept.find(x=>x[0]===f.name); if(k) f.value=k[1]; });
+  put();
+  const find=$('main [name=find]');
+  if(find?.value) find.dispatchEvent(new Event('input',{bubbles:true}));
+  put();
+  if(view==='history') history();
+  if(view==='log') $('#log').innerHTML=logTable($('[name=logmonth]').value);
+  if(focus) $(`main [name=${focus}]`)?.focus();
 }
 const run=(op,args)=>commit(s=>{ const d=day(); if(d<s.lastSeen) throw Error('clock'); rollover(s,d); ops[op](s,args,d); savePrices(s,op,args); });
 const boot=()=>commit((s,kv)=>{ const done=rollover(s,day()); done.forEach(m=>kv.put(structuredClone(s),'snap:'+m)); if(done.length) notice=true; });
@@ -131,7 +147,7 @@ document.addEventListener('click',async e=>{
       commit(s=>{ s.lastExport=new Date().toISOString(); Object.values(s.backup_logs).forEach(l=>l.status='SHARED'); notice=false; });
   }
   if(d.snap) tx((s,kv)=>{ const r=kv.get('snap:'+d.snap); r.onsuccess=()=>b.snap=r.result; }).then(()=>b.snap&&send(`shop_ledger_${d.snap}.json`,JSON.stringify(b.snap),'application/json'));
-  if(d.do==='undo' && confirm(T('undo')+'?')) commit((s,kv)=>{ const r=kv.get('safety'); r.onsuccess=()=>{ if(r.result) kv.put(r.result,'state'); setTimeout(boot); }; });
+  if(d.do==='undo' && confirm(T('undo')+'?')){ const old=await getKey('safety'); if(old) await commit(s=>{ const seen=s.lastSeen; Object.assign(s,old,{lastSeen:seen}); rollover(s,day()); }); }
 });
 document.addEventListener('change',async e=>{
   if(e.target.name!=='file') return;
@@ -148,7 +164,6 @@ document.addEventListener('change',async e=>{
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden && day()!==S.lastSeen) boot(); });
 navigator.storage?.persist?.();
 navigator.serviceWorker?.register('./sw.js');
-boot();
 
 // Google sign-in and Drive backup
 const CLIENT_ID='95612135234-hqr1mobqq76m7bnd6qb76gc5qoackv34.apps.googleusercontent.com';
@@ -178,11 +193,6 @@ async function api(url,opts={}){
   if(!r.ok){ if(r.status===401) token=''; throw Error('api'); }
   return r.json();
 }
-async function signedIn(){
-  const me=await api('oauth2/v3/userinfo');
-  try{ localStorage.user=me.email; }catch{}
-  $('#gate')?.remove(); render();
-}
 async function upload(){
   const form=new FormData();
   const name=`shop_ledger_${new Date().toISOString().replace(/[:.]/g,'-')}.json`;
@@ -204,6 +214,7 @@ async function download(){
 const oldBackup=views.backup;
 views.backup=()=>`<p>${h(user())} <button data-g="out">${g('out')}</button></p><p><button data-g="up">${g('up')}</button> <button data-g="down">${g('down')}</button></p>${oldBackup()}`;
 function gate(){
+  if($('#gate')) return;
   const el=document.createElement('div'); el.id='gate';
   el.style.cssText='position:fixed;inset:0;z-index:20;background:var(--bg);display:flex;align-items:center;justify-content:center';
   el.innerHTML=`<button data-g="signin">${g('signin')}</button>`;
@@ -211,10 +222,33 @@ function gate(){
 }
 document.addEventListener('click',e=>{
   const k=e.target.closest('button')?.dataset.g; if(!k) return;
-  if(k==='signin') getToken(signedIn);
+  if(k==='signin') sync.signIn().catch(()=>alert(g('fail')));
   if(k==='up') getToken(upload);
   if(k==='down') getToken(download);
-  if(k==='out'){ try{ delete localStorage.user; }catch{} token=''; gate(); }
+  if(k==='out'){ try{ delete localStorage.user; }catch{} token=''; sync.signOut(); }
 });
 loadGoogle();
 if(!user()) gate();
+
+// Show this phone's last copy at once, then follow the shared one.
+getKey('state').then(saved=>{
+  if(saved) S=saved;
+  render();
+  return sync.start({
+    getLocal:()=>S,
+    onUser:u=>{
+      try{ if(u) localStorage.user=u.email; else delete localStorage.user; }catch{}
+      if(u){ $('#gate')?.remove(); render(); } else gate();
+    },
+    onData:async(remote,first,uid)=>{
+      let synced=''; try{ synced=localStorage.synced||''; localStorage.synced=uid; }catch{}
+      if(remote){
+        const next={...empty(),...remote};
+        await tx((old,kv)=>{ if(first && synced!==uid && old?.items.length) kv.put(old,'safety'); kv.put(next,'state'); });
+        S=next; refresh();
+      }
+      if(first) setTimeout(boot,500); // wait for the connection flag
+    },
+    onError:()=>alert(g('fail'))
+  });
+}).catch(()=>say(L('offline')));
