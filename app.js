@@ -149,3 +149,72 @@ document.addEventListener('visibilitychange',()=>{ if(!document.hidden && day()!
 navigator.storage?.persist?.();
 navigator.serviceWorker?.register('./sw.js');
 boot();
+
+// Google sign-in and Drive backup
+const CLIENT_ID='95612135234-hqr1mobqq76m7bnd6qb76gc5qoackv34.apps.googleusercontent.com';
+const SCOPE='https://www.googleapis.com/auth/drive.file';
+const G={signin:['Sign in with Google','ب گووگل بچە ژوور'],out:['Sign out','دەرکەفتن'],up:['Back up to Google Drive','پاشەکەفت ل Google Drive'],down:['Restore latest from Drive','زڤراندن ژ Drive'],net:['Connect to the internet and try again.','ئینتەرنێتێ ڤەکە و دووبارە تاقی بکە.'],fail:['Google sign-in or Drive failed. Try again.','سەرنەکەفت. دووبارە تاقی بکە.'],none:['No backup found in Drive.','چو پاشەکەفت ل Drive نینە.']};
+const g=k=>G[k][lang==='ku'?1:0];
+let token='', expires=0, client;
+const user=()=>{ try{ return localStorage.user||''; }catch{ return ''; } };
+function loadGoogle(){
+  if(window.google?.accounts) return;
+  const el=document.createElement('script'); el.src='https://accounts.google.com/gsi/client'; el.onerror=()=>el.remove(); document.head.append(el);
+}
+function getToken(then){
+  if(token&&Date.now()<expires) return then().catch(()=>say(g('fail')));
+  if(!window.google?.accounts){ loadGoogle(); return alert(g('net')); }
+  client=google.accounts.oauth2.initTokenClient({client_id:CLIENT_ID,scope:'email '+SCOPE,
+    error_callback:()=>alert(g('fail')),
+    callback:r=>{
+      if(!r.access_token||!google.accounts.oauth2.hasGrantedAllScopes(r,SCOPE)) return alert(g('fail'));
+      token=r.access_token; expires=Date.now()+(r.expires_in-60)*1000;
+      then().catch(()=>alert(g('fail')));
+    }});
+  client.requestAccessToken();
+}
+async function api(url,opts={}){
+  const r=await fetch('https://www.googleapis.com/'+url,{...opts,headers:{Authorization:'Bearer '+token,...opts.headers}});
+  if(!r.ok){ if(r.status===401) token=''; throw Error('api'); }
+  return r.json();
+}
+async function signedIn(){
+  const me=await api('oauth2/v3/userinfo');
+  try{ localStorage.user=me.email; }catch{}
+  $('#gate')?.remove(); render();
+}
+async function upload(){
+  const form=new FormData();
+  const name=`shop_ledger_${new Date().toISOString().replace(/[:.]/g,'-')}.json`;
+  form.append('metadata',new Blob([JSON.stringify({name,mimeType:'application/json'})],{type:'application/json'}));
+  form.append('file',new Blob([JSON.stringify(S)],{type:'application/json'}));
+  await api('upload/drive/v3/files?uploadType=multipart',{method:'POST',body:form});
+  await commit(s=>{ s.lastExport=new Date().toISOString(); Object.values(s.backup_logs).forEach(l=>l.status='SHARED'); notice=false; });
+  say(T('done'));
+}
+async function download(){
+  const q=encodeURIComponent("name contains 'shop_ledger_' and trashed=false");
+  const {files}=await api(`drive/v3/files?q=${q}&orderBy=createdTime%20desc&pageSize=1`);
+  if(!files.length) return say(g('none'));
+  let data;
+  try{ data=validate(await api(`drive/v3/files/${files[0].id}?alt=media`)); }catch{ return say(T('file')); }
+  if(!confirm(`${T('confirm')}\n${files[0].name}`)) return;
+  if(await commit((s,kv,old)=>{ kv.put(old,'safety'); const seen=s.lastSeen; Object.assign(s,data,{lastSeen:seen}); rollover(s,day()); })) say(T('done'));
+}
+const oldBackup=views.backup;
+views.backup=()=>`<p>${h(user())} <button data-g="out">${g('out')}</button></p><p><button data-g="up">${g('up')}</button> <button data-g="down">${g('down')}</button></p>${oldBackup()}`;
+function gate(){
+  const el=document.createElement('div'); el.id='gate';
+  el.style.cssText='position:fixed;inset:0;z-index:20;background:var(--bg);display:flex;align-items:center;justify-content:center';
+  el.innerHTML=`<button data-g="signin">${g('signin')}</button>`;
+  document.body.append(el);
+}
+document.addEventListener('click',e=>{
+  const k=e.target.closest('button')?.dataset.g; if(!k) return;
+  if(k==='signin') getToken(signedIn);
+  if(k==='up') getToken(upload);
+  if(k==='down') getToken(download);
+  if(k==='out'){ try{ delete localStorage.user; }catch{} token=''; gate(); }
+});
+loadGoogle();
+if(!user()) gate();
