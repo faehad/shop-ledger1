@@ -253,7 +253,7 @@ async function start(){
     stop?.(); stop=null; ready=false; node=null; who=u?.email||'';
     if(!u) return gate();
     $('#gate')?.remove();
-    node=db.ref(data,'ledgers/'+u.uid);
+    node=db.ref(data,'ledgers/shop');
     stop=db.onValue(node,received,()=>{ alert(g('denied')); auth.signOut(fb.auth); });
     render();
   });
